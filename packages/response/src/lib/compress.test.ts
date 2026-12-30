@@ -374,8 +374,9 @@ describe('compressResponse()', () => {
     let request = new Request('https://remix.run', {
       headers: { 'Accept-Encoding': 'br' },
     })
-    // Use repetitive content where window size affects compression ratio
-    let content = 'Hello, World! '.repeat(10000)
+    // Repeat a block that only fits in the large window, so only that window can reuse it
+    let block = Array.from({ length: 2000 }, (_, i) => `<li>Item ${i * 7919}</li>`).join('')
+    let content = block.repeat(4)
 
     // Compress with window size 10 (small window)
     let windowSmall = await compressResponse(new Response(content), request, {
