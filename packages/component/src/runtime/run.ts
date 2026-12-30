@@ -634,17 +634,34 @@ export function startNavigationListener(
         shouldReplacePush &&
         !replayedSubmission &&
         typeof Reflect.get(window, 'NavigationPrecommitController') === 'function'
-      if (shouldReplacePush && !replayedSubmission && !usePrecommitReplace && event.cancelable) {
+      // Firefox doesn't abort the error document's load when another navigation starts, and would
+      // show it over the page that navigation reaches. Stopping the load cancels this navigation
+      // too, so replay it.
+      let stopErrorDocument =
+        !isTraverse && errorDocumentLoad !== undefined && !errorDocumentLoad.signal.aborted
+      if (
+        ((shouldReplacePush && !usePrecommitReplace) || stopErrorDocument) &&
+        !replayedSubmission &&
+        event.cancelable
+      ) {
         // Earlier engines replay the navigation with the original form or link information before
         // taking ownership of the current navigation state.
         event.preventDefault()
+        if (stopErrorDocument) {
+          errorDocumentLoad = undefined
+          window.stop()
+        }
         let info = new HistoryReplacement()
         info.source = source
         if (runtimeNavigation.getSubmission) {
           info.submission = { state, frame, getSubmission: runtimeNavigation.getSubmission }
         }
         void navigation
-          .navigate(event.destination.url, { history: 'replace', state, info })
+          .navigate(event.destination.url, {
+            history: event.navigationType === 'push' && !replaceHistory ? 'push' : 'replace',
+            state,
+            info,
+          })
           ?.committed?.catch(() => {})
         return
       }
