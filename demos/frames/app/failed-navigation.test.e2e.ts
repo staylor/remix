@@ -37,7 +37,10 @@ function unavailable(body = 'Service unavailable') {
 
 // Fails a link to /time and holds the error document's response until the browser abandons its
 // request, so a load that isn't stopped can't finish first.
-async function failWithPendingErrorDocument(t: TestContext) {
+async function failWithPendingErrorDocument(
+  t: TestContext,
+  setup?: (page: Awaited<ReturnType<TestContext['serve']>>) => Promise<void>,
+) {
   let documentReceived = Promise.withResolvers<void>()
   let documentAborted = Promise.withResolvers<void>()
   let release = Promise.withResolvers<void>()
@@ -49,10 +52,16 @@ async function failWithPendingErrorDocument(t: TestContext) {
       documentReceived.resolve()
       return release.promise.then(() => unavailable())
     }
+    if (url.pathname === '/saved') {
+      return new Response('<html><head></head><body><h1>Saved</h1></body></html>', {
+        headers: { 'Content-Type': 'text/html' },
+      })
+    }
     if (request.headers.has('X-Remix-Frame') && requests.includes('GET /time document')) {
       return router.fetch(request)
     }
   })
+  await setup?.(page)
   // Playwright waits for a pending document load before its own actions, and evaluating script
   // during one closes Chromium. Measure the links and mark the document before the load starts.
   let failingLink = await page.getByRole('link', { name: 'Server time demo' }).boundingBox()
@@ -289,6 +298,37 @@ describe('failed frame navigation', () => {
       'GET /scroll-restoration frame',
     ])
   })
+
+  for (let method of ['get', 'post']) {
+    it(`submits a ${method} form once while the error document loads`, deadline, async (t) => {
+      let button: { x: number; y: number; width: number; height: number } | null = null
+      let { page, requests, documentStopped } = await failWithPendingErrorDocument(
+        t,
+        async (page) => {
+          await page.evaluate((method) => {
+            let form = document.createElement('form')
+            form.method = method
+            form.action = '/saved'
+            form.innerHTML = '<button>Save</button>'
+            document.body.prepend(form)
+          }, method)
+          button = await page.getByRole('button', { name: 'Save' }).boundingBox()
+        },
+      )
+      if (!button) throw new Error('Expected a visible button')
+      await page.mouse.click(...center(button))
+      await documentStopped()
+
+      await page.getByRole('heading', { name: 'Saved' }).waitFor()
+      assert.equal(new URL(page.url()).pathname, '/saved')
+      assert.equal(await page.evaluate(() => Reflect.get(window, 'documentBeforeFailure')), true)
+      assert.deepEqual(requests, [
+        'GET /time frame',
+        'GET /time document',
+        `${method.toUpperCase()} /saved frame`,
+      ])
+    })
+  }
 
   it('keeps the page reached by Back while the error document loads', deadline, async (t) => {
     let { page, requests, homeIndex, documentStopped } = await failWithPendingErrorDocument(t)

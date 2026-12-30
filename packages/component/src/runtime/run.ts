@@ -636,9 +636,12 @@ export function startNavigationListener(
         typeof Reflect.get(window, 'NavigationPrecommitController') === 'function'
       // Firefox doesn't abort the error document's load when another navigation starts, and would
       // show it over the page that navigation reaches. Stopping the load cancels this navigation
-      // too, so replay it.
+      // too, so replay it. An aborted load is only still set here if it wasn't stopped because a
+      // form was read, which needs no stop when that form is what's navigating.
       let stopErrorDocument =
-        !isTraverse && errorDocumentLoad !== undefined && !errorDocumentLoad.signal.aborted
+        !isTraverse &&
+        errorDocumentLoad !== undefined &&
+        !(errorDocumentLoad.signal.aborted && source?.form)
       if (
         ((shouldReplacePush && !usePrecommitReplace) || stopErrorDocument) &&
         !replayedSubmission &&
@@ -665,6 +668,7 @@ export function startNavigationListener(
           ?.committed?.catch(() => {})
         return
       }
+      if (!isTraverse) errorDocumentLoad = undefined
 
       let willReplaceHistory = event.navigationType === 'replace' || usePrecommitReplace
       // If this navigation fails, its entry still won't match the page on screen after the URL goes
@@ -1008,9 +1012,21 @@ export function startNavigationListener(
       // Stop the load as that navigation starts, before it begins loading.
       if (documentLoad && !documentLoad.defaultPrevented) {
         errorDocumentLoad = documentLoad
+        let readingForm = false
+        window.addEventListener(
+          'formdata',
+          () => {
+            readingForm = true
+            void afterCurrentTask().then(() => (readingForm = false))
+          },
+          { capture: true, signal: AbortSignal.any([signal, documentLoad.signal]) },
+        )
         documentLoad.signal.addEventListener(
           'abort',
           () => {
+            // Chromium stops the load itself when a form submission replaces it, and crashes the
+            // page if the load is stopped again while the submission starts.
+            if (readingForm) return
             errorDocumentLoad = undefined
             window.stop()
           },
