@@ -276,8 +276,11 @@ describe('failed frame navigation', () => {
       )
       await page.getByRole('heading', { name: 'Full-stack Frames' }).waitFor()
       assert.equal(await page.evaluate(() => Reflect.get(window, 'documentBeforeFailure')), true)
-      assert.equal(requests[0], 'GET /time frame')
-      assert.equal(requests.at(-1), 'GET / frame')
+      // The document load is optional here, and Chrome 159 sends it after the traversal's request.
+      assert.deepEqual(
+        requests.filter((request) => request !== 'GET /time document'),
+        ['GET /time frame', 'GET / frame'],
+      )
     },
   )
 
